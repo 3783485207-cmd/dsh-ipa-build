@@ -304,9 +304,14 @@ def _v1_manifest(entries):
     return b"".join(lines)
 
 
-def _v1_sf(manifest):
+def _v1_sf(manifest, schemes=()):
+    """signature file。schemes 里填了 2 就写 X-Android-APK-Signed，
+    不留这一行的话 v2 签名块能被整段撕掉还不被老系统发现（apksigner 会为此报警告）。"""
     digest = base64.b64encode(hashlib.sha256(manifest).digest()).decode()
-    head = "Signature-Version: 1.0\r\nCreated-By: dsh-ipa-build\r\nSHA-256-Digest-Manifest: %s\r\n\r\n" % digest
+    head = "Signature-Version: 1.0\r\nCreated-By: dsh-ipa-build\r\nSHA-256-Digest-Manifest: %s\r\n" % digest
+    if schemes:
+        head += "X-Android-APK-Signed: %s\r\n" % ", ".join(str(x) for x in schemes)
+    head += "\r\n"
     parts = [head.encode()]
     for section in manifest.split(b"\r\n\r\n"):
         if not section.strip() or not section.startswith(b"Name: "):
@@ -520,9 +525,16 @@ META_NAMES = ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA")
 
 
 def _strip_signature(entries):
-    return [e for e in entries if e.name.upper() not in
-            ("META-INF/MANIFEST.MF", "META-INF/CERT.SF", "META-INF/CERT.RSA",
-             "META-INF/CERT.DSA", "META-INF/CERT.EC")]
+    """去掉旧的 v1 签名文件。签名方名字不一定是 CERT（真机上见过 ANDROIDD.RSA 之类），
+    所以按扩展名判断，只认 META-INF 根目录下这一层。"""
+    kept = []
+    for e in entries:
+        up = e.name.upper()
+        if up.startswith("META-INF/") and "/" not in up[len("META-INF/"):] \
+                and up.rsplit(".", 1)[-1] in ("MF", "SF", "RSA", "DSA", "EC"):
+            continue
+        kept.append(e)
+    return kept
 
 
 def _replace_entry(entries, name, blob):
@@ -697,7 +709,7 @@ def sign_entries(entries, identity, v1=True):
     entries = _strip_signature(entries)
     if v1:
         manifest = _v1_manifest(entries)
-        sf = _v1_sf(manifest)
+        sf = _v1_sf(manifest, schemes=(2,))
         rsa = _v1_pkcs7(identity, sf)
         for name, blob in (("META-INF/MANIFEST.MF", manifest),
                            ("META-INF/CERT.SF", sf),
