@@ -1,7 +1,7 @@
 ---
 name: dsh-ipa-build
-version: 1.4.4
-description: 把 iOS 程序做成 .ipa。源码能直接交叉编译成 arm64 包，现成的 .app 能打包，已有 ipa 能重签、改 bundle id 做多开，dylib 也跟着签。SDK、ldid、zsign 在包里，环境由 AI 自己铺。
+version: 1.5.0
+description: 把 iOS 程序做成 .ipa，安卓包也能改包名、对齐、重签。iOS 源码能直接交叉编译成 arm64 包，现成的 .app 能打包，已有 ipa 能重签、改 bundle id 做多开，dylib 也跟着签。安卓侧吃 apk 文件，不用 JDK 也不用 Android SDK。SDK、ldid、zsign 在包里，环境由 AI 自己铺。
 ---
 
 # dsh-ipa-build
@@ -64,6 +64,23 @@ scripts/ipa pack Some.app -o dist/Some.ipa --bundle-id com.you.other --name 分�
 
 换 `--bundle-id` 就是另一个应用，同机共存；`--name` 改显示名，可执行文件名跟着改。
 
+**apk** 安卓包（改包名 / 对齐 / 重签）：
+
+```
+scripts/ipa apk info app.apk
+scripts/ipa apk build app.apk -o out.apk --package com.you.other --version-code 8
+scripts/ipa apk sign app.apk -o out.apk --ks my.p12 --ks-alias k --ks-pass 密码
+```
+
+- `info` 读包名、versionCode、versionName、minSdk、targetSdk、ABI、已签 v1/v2
+- `rename` 只改 `--package` / `--version-code` / `--version-name`，动的是二进制 AndroidManifest.xml
+- `align` 只做 4 字节对齐（`zipalign` 的作用），不签名
+- `sign` 重签，`build` 是「改包名 + 对齐 + 签名」一条链
+- 不带 `--keystore` 就用包里内置的调试身份（`vendor/android/debug.key.pem`），签出来能装能跑，但不能上架、也不能覆盖别人的正式签名
+- `--ks` 吃 PKCS#12（keytool 导出的 .p12 都行）；`--ks-pass` 也可以用 `IPA_KEYSTORE_PASSWORD` 环境变量。JKS 老格式先 `keytool -importkeystore` 转成 p12
+- 只有 PEM 的话直接 `--key key.pem --cert cert.pem`
+- 全程纯 Python 标准库：不需要 JDK、不需要 Android SDK、不需要 apksigner
+
 **resign** 重签：
 
 ```
@@ -108,7 +125,9 @@ scripts/ipa.ps1         Windows 入口
 scripts/ipa update       云更新工具链
 scripts/bootstrap.sh    铺 Linux / macOS
 scripts/bootstrap.ps1   铺 Windows
+scripts/apk.py          安卓包处理（纯标准库）
 scripts/templates/      Info.plist 模板、entitlements 样例
 scripts/examples/       HelloApp
 vendor/                 SDK、ldid 源码、libplist 源码、zsign.exe
+vendor/android/         安卓调试签名身份（debug.key.pem / debug.crt.pem）
 ```

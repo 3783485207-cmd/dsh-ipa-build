@@ -43,7 +43,7 @@ scripts/ipa info dist/MyApp.ipa
 
 Windows 上把 `scripts/ipa` 换成 `scripts\ipa.ps1`，参数一模一样。
 
-`build` 吃的是 `.m` / `.c` 这类能直接交给 clang 的源码。碰到 Swift 或者 SwiftUI，插件不会甩回来让你自己编，它会先转成等价的 Objective-C 再走 `build`。几百行的工程转完基本看不出接缝；几千行、又带动画和自定义绘制的，一定会丢细节，转完在回复里会告诉你哪几处没对上。
+`build` 吃的是 `.m` / `.c` 这类能直接交给 clang 的源码。碰到 Swift 或者 SwiftUI，插件不会甩回来让你自己编，它会先把能转的部分转成 Objective-C 再走 `build`。几百行的工程转完基本看不出接缝；几千行、又带动画和自定义绘制的，一定会丢细节，转完在回复里会告诉你哪几处没对上。
 
 ## 用证书签
 

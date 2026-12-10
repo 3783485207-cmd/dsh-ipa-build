@@ -32,7 +32,7 @@ const RESOURCE_BASE = {
 const CANDIDATE = {
   name: "dsh-ipa-build",
   description:
-    "把 iOS 程序打包成 .ipa：源码用内置 SDK 交叉编译，Swift / SwiftUI 源码自动转成等价 Objective-C 再编，现成 .app 可打包，已有 ipa 可重签、改 bundle id 做多开。环境自己铺，工具链能云端热更新。",
+    "把 iOS 程序打包成 .ipa：源码用内置 SDK 交叉编译，Swift / SwiftUI 能转的转成 Objective-C 再编、转不动的会直接说清差在哪，现成 .app 可打包，已有 ipa 可重签、改 bundle id 做多开；安卓 apk 也能改包名、对齐、重签。环境自己铺，工具链能云端热更新。",
   invocation: { modelInvocable: true, userInvocable: true },
   provider: PROVIDER_NAME,
   source: "bundled",

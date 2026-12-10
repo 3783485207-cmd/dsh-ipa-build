@@ -16,13 +16,13 @@
 
 用户给的源码，凡是当前工具链直接编不了的形态，一律自动转成能编译的形态，再把包交出去，不要回头征求同意：
 
-- `.swift`（含 SwiftUI）：转成等价的 Objective-C / UIKit 实现。类型、方法、属性一一对应；`@State`、`@Published`、`ObservableObject` 这类状态管理转成属性加 KVO 或 setter 回调；`async/await` 转成 block 或 GCD；`Codable` 转成 `NSJSONSerialization` 那一套。
-- SwiftUI 的视图树转成等价的 UIView 层级：`VStack`/`HStack` 转纵向/横向 `UIStackView`，`Text` 转 `UILabel`，`Button` 转 `UIButton`，`List`/`Form` 转 `UITableView`；约束、间距、圆角、颜色、字体照原样落。
-- `.storyboard` / `.xib`：转成代码构建的等价界面，控件类型、层级、约束、文案、连线（IBAction/IBOutlet）全部对应。
+- `.swift`（含 SwiftUI）：转成能编的 Objective-C / UIKit 实现，行为尽量对齐；对齐不了的，别硬写成看起来一样、跑起来不一样。类型、方法、属性一一对应；`@State`、`@Published`、`ObservableObject` 这类状态管理转成属性加 KVO 或 setter 回调；`async/await` 转成 block 或 GCD；`Codable` 转成 `NSJSONSerialization` 那一套。
+- SwiftUI 的视图树转成功能对得上的 UIView 层级：`VStack`/`HStack` 转纵向/横向 `UIStackView`，`Text` 转 `UILabel`，`Button` 转 `UIButton`，`List`/`Form` 转 `UITableView`；约束、间距、圆角、颜色、字体照原样落。
+- `.storyboard` / `.xib`：用代码重建界面，控件类型、层级、约束、文案、连线（IBAction/IBOutlet）全部对应。
 - 其它前端资产（HTML 套壳、JS 逻辑）：能内嵌 `WKWebView` 的走内嵌，页面与交互保持原样。
 - 不无故删功能、不简化逻辑、不改文案。界面按原工程的层级、文案、配色和字号尽量还原；还原不了的地方在交付时点出来，别糊过去。
 
-转码是重写，不是复制：几百行的工程可以做得很接近，几千行、带状态机、动画和自定义绘制的工程必然有偏差。所以不要向用户承诺"像素级一致"，也不要假装没有差异。交付时如实给出：
+转码是重写，不是复制，本质上是照着原工程重新写一遍：几百行的工程可以做得很接近，几千行、带状态机、动画和自定义绘制的工程必然有偏差。所以不要向用户承诺"像素级一致"，也不要假装没有差异。交付时如实给出：
 
 - 已还原的部分：入口、页面清单、控件层级、事件绑定、文案
 - 有偏差的部分：动画曲线、自定义绘制、第三方 SDK 依赖、性能特征

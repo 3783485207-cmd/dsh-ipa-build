@@ -679,6 +679,17 @@ function Cmd-Update([string]$mode) {
     Write-Host "插件本体还需要宿主换：dsh plugin add dsh-ipa-build@$lat"
 }
 
+function Cmd-Apk {
+    $py = $null
+    foreach ($c in @('python', 'python3', 'py')) {
+        $cmd = Get-Command $c -ErrorAction SilentlyContinue
+        if ($cmd) { $py = $cmd.Source; break }
+    }
+    if (-not $py) { Die 'APK 功能要 Python 3：winget install Python.Python.3.12，或去 python.org 装' }
+    & $py (Join-Path $here 'apk.py') @args
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 if ($args.Count -eq 0) {
     Write-Host "ipa-build —— Windows 上打包 / 签名 iOS 安装包"
     Write-Host ""
@@ -687,6 +698,7 @@ if ($args.Count -eq 0) {
     Write-Host "  pack     .app 打成 ipa，可改标识/显示名/版本/图标"
     Write-Host "  resign   已有的 ipa 或 app 重新签名，可换标识；给 --p12 就是真证书签名"
     Write-Host "  build    .m/.c 编成 ipa，需要 clang + SDK，没有就借 WSL"
+    Write-Host "  apk      安卓包：info / rename / align / sign / build（不用 JDK、不用 Android SDK）"
     Write-Host "  update   从 npm 拉新版本，热更新工具链（ipa.ps1 update --check 只看不装）"
     exit 0
 }
@@ -697,6 +709,7 @@ switch ($args[0]) {
     'build'  { Ensure-Build; Cmd-Build @(Rest $args) }
     'pack'   { Ensure-Toolchain; Cmd-Pack @(Rest $args) }
     'resign' { Ensure-Toolchain; Cmd-Resign @(Rest $args) }
+    'apk'    { Cmd-Apk @(Rest $args) }
     'update' { Cmd-Update $(if ($args.Count -gt 1) { $args[1] } else { '' }) }
     default  { Write-Host "不认识的命令: $($args[0])"; exit 1 }
 }

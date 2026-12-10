@@ -672,17 +672,29 @@ cmd_update() {
   echo "插件本体还需要宿主换：dsh plugin add dsh-ipa-build@$lat"
 }
 
+# APK 走 scripts/apk.py（纯标准库），不碰 SDK/clang/JDK
+cmd_apk() {
+  local py
+  if command -v python3 >/dev/null 2>&1; then py=python3
+  elif command -v python >/dev/null 2>&1; then py=python
+  else die "APK 功能要有 python3：apt install python3 / brew install python"
+  fi
+  "$py" "$root/scripts/apk.py" "$@"
+}
+
 case "${1:-}" in
   doctor) cmd_doctor;;
   info) shift; cmd_info "$@";;
   build) ensure_toolchain; cmd_build "$@";;
   pack) ensure_base; cmd_pack "$@";;
   resign) ensure_base; cmd_resign "$@";;
+  apk) shift; cmd_apk "$@";;
   update) shift; cmd_update "$@";;
   *) sed -n '2p' "$0"; echo; echo "  doctor   看环境齐不齐"
      echo "  info     看 ipa/app 的标识、版本、架构、签没签"
      echo "  build    .m/.c 编成 ipa，需要 clang 和 SDK"
      echo "  pack     .app 打成 ipa，可改标识/显示名/版本/图标"
      echo "  resign   已有的 ipa 或 app 重签，可换标识"
+     echo "  apk      安卓包：info / rename / align / sign / build（不用 JDK、不用 Android SDK）"
      echo "  update   从 npm 拉新版本，热更新工具链（\"ipa update --check\" 只看不装）";;
 esac
