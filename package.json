@@ -1,7 +1,7 @@
 {
   "name": "dsh-ipa-build",
-  "version": "1.5.0",
-  "description": "把 iOS 源码打成 .ipa、把安卓包改包名重签的 DSH 插件，自带 iPhoneOS 16.5 SDK 和 zsign，安卓侧用纯 Python 实现，不用 JDK 也不用 Android SDK。",
+  "version": "1.6.0",
+  "description": "把 iOS 源码打成 .ipa、把安卓包改包名重签的 DSH 插件，自带 iPhoneOS 16.5 SDK 和 zsign，安卓侧改包名/对齐/重签是纯 Python 实现，也能直接从 Java 源码编出 apk。",
   "license": "MIT",
   "repository": {
     "type": "git",

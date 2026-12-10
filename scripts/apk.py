@@ -17,7 +17,10 @@ import binascii
 import hashlib
 import json
 import os
+import shutil
 import struct
+import subprocess
+import tempfile
 import sys
 import time
 import zipfile
@@ -766,6 +769,359 @@ def _from_keystore(path, password, alias):
     return key_out, cert_out
 
 
+# ---------------------------------------------------------------- 从源码编译（make / new）
+#
+# 这一步要真编译，就得有 JDK、build-tools、platform 的 android.jar。三样加起来三百多兆，
+# 塞进 npm 包里会把包撑到五十兆上限外面，所以改成第一次用的时候下载、缓存在本地。
+
+REPO = "https://dl.google.com/android/repository/"
+BT_ZIP = {"linux": "build-tools_r34-linux.zip", "darwin": "build-tools_r34-macosx.zip",
+          "windows": "build-tools_r34-windows.zip"}
+PLATFORM_ZIP = "platform-33_r02.zip"
+JDK_URL = ("https://api.adoptium.net/v3/binary/latest/17/ga/{os}/{arch}/jdk/hotspot/normal/eclipse")
+
+
+def android_root():
+    base = os.environ.get("IPA_HOME") or os.path.join(os.path.expanduser("~"), ".ipa-toolchain")
+    return os.environ.get("IPA_ANDROID_HOME") or os.path.join(base, "android")
+
+
+def _exe(name):
+    p = shutil.which(name)
+    return p
+
+
+def _plat_os():
+    import platform
+    s = platform.system().lower()
+    return {"linux": "linux", "darwin": "macos", "windows": "windows"}.get(s, "linux")
+
+
+def _plat_arch():
+    import platform
+    m = platform.machine().lower()
+    return "aarch64" if m in ("arm64", "aarch64") else "x64"
+
+
+def tools():
+    """找 javac / java / d8 / aapt2 / android.jar。找不齐就返回缺哪些。"""
+    root = android_root()
+    java_home = os.environ.get("JAVA_HOME")
+    javac = os.path.join(java_home, "bin", "javac") if java_home else None
+    if not javac or not os.path.exists(javac):
+        javac = os.path.join(root, "jdk", "bin", "javac")
+    if not os.path.exists(javac):
+        javac = _exe("javac")
+    java = os.path.join(root, "jdk", "bin", "java")
+    if not os.path.exists(java):
+        java = _exe("java")
+    bt = os.path.join(root, "build-tools")
+    d8jar = os.path.join(bt, "lib", "d8.jar")
+    aapt2 = os.path.join(bt, "bin", "aapt2.exe" if _plat_os() == "windows" else "aapt2")
+    if not os.path.exists(aapt2):
+        aapt2 = os.path.join(bt, "aapt2.exe" if _plat_os() == "windows" else "aapt2")
+    if not os.path.exists(aapt2):
+        aapt2 = _exe("aapt2")
+    jar = os.path.join(root, "platform", "android.jar")
+    return {"javac": javac, "java": java, "d8": d8jar if os.path.exists(d8jar) else None,
+            "aapt2": aapt2, "jar": jar if os.path.exists(jar) else None, "root": root}
+
+
+def _download(url, dest):
+    import urllib.request
+    tmp = dest + ".part"
+    print("下载 %s" % url, file=sys.stderr)
+    with urllib.request.urlopen(url, timeout=60) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        got = 0
+        while True:
+            buf = r.read(1 << 20)
+            if not buf:
+                break
+            f.write(buf)
+            got += len(buf)
+            if total:
+                pct = got * 100 // total
+                if pct % 10 == 0 and pct != getattr(_download, "_last", None):
+                    _download._last = pct
+                    print("  %d%%" % pct, file=sys.stderr)
+    os.replace(tmp, dest)
+
+
+def ensure_android(allow_download=True):
+    t = tools()
+    missing = []
+    if not t["javac"]:
+        missing.append("jdk")
+    if not (t["java"] and t["d8"]):
+        missing.append("build-tools")
+    if not t["aapt2"]:
+        missing.append("build-tools")
+    if not t["jar"]:
+        missing.append("platform")
+    if not missing:
+        return t
+    if not allow_download:
+        raise ApkError("还缺 %s，在 %s" % ("、".join(sorted(set(missing))), t["root"]))
+    root = t["root"]
+    os.makedirs(root, exist_ok=True)
+    if "jdk" in missing:
+        url = JDK_URL.format(os=_plat_os(), arch=_plat_arch())
+        z = os.path.join(root, "jdk.tar.gz")
+        _download(url, z)
+        print("解压 JDK", file=sys.stderr)
+        import tarfile
+        with tarfile.open(z) as tf:
+            members = tf.getmembers()
+            top = members[0].name.split("/")[0]
+            for m in members:
+                m.name = m.name[len(top) + 1:]
+            dest = os.path.join(root, "jdk")
+            left = [m for m in members if m.name]
+            try:
+                tf.extractall(dest, members=left, filter="data")   # py3.12 起不给 filter 会警告
+            except TypeError:
+                tf.extractall(dest, members=left)
+        os.remove(z)
+    if "build-tools" in missing:
+        z = os.path.join(root, "bt.zip")
+        _download(REPO + BT_ZIP.get(_plat_os(), BT_ZIP["linux"]), z)
+        print("解压 build-tools", file=sys.stderr)
+        import zipfile
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(os.path.join(root, "_bt_tmp"))
+        os.remove(z)
+        inner = os.path.join(root, "_bt_tmp")
+        top = [d for d in os.listdir(inner) if os.path.isdir(os.path.join(inner, d))][0]
+        if os.path.exists(os.path.join(root, "build-tools")):
+            shutil.rmtree(os.path.join(root, "build-tools"))
+        os.rename(os.path.join(inner, top), os.path.join(root, "build-tools"))
+        shutil.rmtree(inner)
+        for exe in ("aapt2",):
+            for p in (os.path.join(root, "build-tools", exe), os.path.join(root, "build-tools", "bin", exe)):
+                if os.path.exists(p):
+                    os.chmod(p, 0o755)
+    if "platform" in missing:
+        z = os.path.join(root, "platform.zip")
+        _download(REPO + PLATFORM_ZIP, z)
+        print("解压 platform", file=sys.stderr)
+        import zipfile
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(os.path.join(root, "_plat_tmp"))
+        os.remove(z)
+        inner = os.path.join(root, "_plat_tmp")
+        top = [d for d in os.listdir(inner) if os.path.isdir(os.path.join(inner, d))][0]
+        os.makedirs(os.path.join(root, "platform"), exist_ok=True)
+        shutil.copy(os.path.join(inner, top, "android.jar"), os.path.join(root, "platform", "android.jar"))
+        shutil.rmtree(inner)
+    return tools()
+
+
+def _run(cmd, cwd=None, quiet=True):
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        tail = (r.stderr or r.stdout or "").strip().splitlines()[-12:]
+        raise ApkError("命令失败: %s\n%s" % (" ".join(cmd[:4]), "\n".join(tail)))
+    return r
+
+
+def _javafiles(d):
+    out = []
+    for base, _, files in os.walk(d):
+        for f in files:
+            if f.endswith(".java"):
+                out.append(os.path.join(base, f))
+    return out
+
+
+def cmd_make(args):
+    src = os.path.abspath(args.src)
+    t = ensure_android(allow_download=not args.no_download)
+    if not os.path.isdir(src):
+        raise ApkError("找不到源码目录: " + src)
+    manifest = os.path.join(src, "AndroidManifest.xml")
+    if not os.path.exists(manifest):
+        raise ApkError("源码目录里没有 AndroidManifest.xml（先跑 ipa apk new 生成一个）")
+    javas = _javafiles(os.path.join(src, "src")) or _javafiles(src)
+    if not javas:
+        raise ApkError("src/ 下没有 .java")
+
+    work = tempfile.mkdtemp(prefix="apkmake")
+    res = os.path.join(src, "res")
+    flat = os.path.join(work, "res.zip")
+    link_cmd = [t["aapt2"], "link", "-o", os.path.join(work, "base.apk"),
+                "-I", t["jar"], "--manifest", manifest,
+                "--min-sdk-version", str(args.min_sdk), "--target-sdk-version", str(args.target_sdk),
+                "--version-code", str(args.version_code), "--version-name", args.version_name,
+                "--java", os.path.join(work, "gen")]
+    if args.package:
+        link_cmd += ["--rename-manifest-package", args.package]
+    if os.path.isdir(res):
+        _run([t["aapt2"], "compile", "--dir", res, "-o", flat])
+        link_cmd.append(flat)
+    assets = os.path.join(src, "assets")
+    if os.path.isdir(assets):
+        link_cmd += ["-A", assets]
+    os.makedirs(os.path.join(work, "gen"), exist_ok=True)
+    _run(link_cmd)
+
+    classes = os.path.join(work, "classes")
+    os.makedirs(classes, exist_ok=True)
+    all_java = javas + _javafiles(os.path.join(work, "gen"))
+    _run([t["javac"], "-encoding", "UTF-8", "-source", "8", "-target", "8",
+          "-Xlint:-options", "-bootclasspath", t["jar"], "-classpath", t["jar"],
+          "-d", classes] + all_java)
+
+    dexdir = os.path.join(work, "dex")
+    os.makedirs(dexdir, exist_ok=True)
+    classfiles = [os.path.join(b, f) for b, _, fs in os.walk(classes) for f in fs if f.endswith(".class")]
+    _run([t["java"], "-cp", t["d8"], "com.android.tools.r8.D8", "--min-api", str(args.min_sdk),
+          "--lib", t["jar"], "--output", dexdir] + classfiles)
+
+    entries = load_apk(os.path.join(work, "base.apk"))
+    with open(os.path.join(dexdir, "classes.dex"), "rb") as f:
+        dex = f.read()
+    entries.append(Entry("classes.dex", 8, 0, binascii.crc32(dex) & 0xFFFFFFFF, 0, len(dex),
+                         b"", b"", _deflate(dex)))
+    entries[-1].csize = len(entries[-1].data)
+    ident = load_identity(args)
+    out = args.out or os.path.join("dist", os.path.basename(src.rstrip("/\\")) + ".apk")
+    os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+    blob = sign_entries(entries, ident, v1=not args.no_v1)
+    with open(out, "wb") as f:
+        f.write(blob)
+    shutil.rmtree(work, ignore_errors=True)
+
+    info = read_zip(blob)
+    mf = [e for e in info if e.name == "AndroidManifest.xml"][0]
+    raw = _inflate(mf.data) if mf.method else mf.data
+    ax = AXML(raw)
+    hit = ax.find_attribute("package")
+    pkg = "?"
+    if hit:
+        _, _, raw, dtype, data = hit
+        idx = raw if dtype == 0x03 else data
+        pkg = ax.strings()[idx]
+    print("包名: %s" % pkg)
+    print("dex: %d 字节" % len(dex))
+    print("写出: %s（%d 字节）" % (out, len(blob)))
+    return 0
+
+
+SCAFFOLD_MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="{package}">
+    <application android:label="{label}" android:icon="@mipmap/ic_launcher"
+                 android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
+
+SCAFFOLD_JAVA = """package {package};
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+public class MainActivity extends Activity {{
+    private int count = 0;
+    private TextView hint;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {{
+        super.onCreate(savedInstanceState);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.parseColor("#12131A"));
+        root.setPadding(48, 48, 48, 48);
+
+        TextView title = new TextView(this);
+        title.setText("{label}");
+        title.setTextColor(Color.parseColor("#EDEFF7"));
+        title.setTextSize(26);
+        title.setGravity(Gravity.CENTER);
+        root.addView(title);
+
+        hint = new TextView(this);
+        hint.setText("点下面的按钮");
+        hint.setTextColor(Color.parseColor("#8E93A8"));
+        hint.setTextSize(15);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, 28, 0, 40);
+        root.addView(hint);
+
+        Button button = new Button(this);
+        button.setText("点我");
+        button.setOnClickListener(new View.OnClickListener() {{
+            @Override
+            public void onClick(View v) {{
+                count++;
+                hint.setText("点了 " + count + " 次");
+            }}
+        }});
+        root.addView(button);
+
+        setContentView(root);
+    }}
+}}
+"""
+
+
+def cmd_new(args):
+    d = os.path.abspath(args.dir)
+    pkg = args.package
+    if not pkg:
+        raise ApkError("给个包名：--package com.you.app")
+    label = args.name or pkg.split(".")[-1]
+    os.makedirs(os.path.join(d, "src", *pkg.split(".")), exist_ok=True)
+    os.makedirs(os.path.join(d, "res", "mipmap"), exist_ok=True)
+    with open(os.path.join(d, "AndroidManifest.xml"), "w", encoding="utf-8") as f:
+        f.write(SCAFFOLD_MANIFEST.format(package=pkg, label=label))
+    with open(os.path.join(d, "src", *pkg.split("."), "MainActivity.java"), "w", encoding="utf-8") as f:
+        f.write(SCAFFOLD_JAVA.format(package=pkg, label=label))
+    icon = os.path.join(d, "res", "mipmap", "ic_launcher.png")
+    if args.icon:
+        shutil.copy(args.icon, icon)
+        print("图标: %s" % args.icon)
+    else:
+        _write_placeholder_icon(icon)
+    print("工程建好: %s" % d)
+    print("改 %s，然后 ipa apk make %s -o out.apk" % (
+        os.path.join("src", *pkg.split("."), "MainActivity.java"), d))
+    return 0
+
+
+def _write_placeholder_icon(path):
+    """没有图标时铺一张纯色 192×192 PNG，免得 aapt2 link 因为引用不到资源报错。"""
+    import zlib
+    w = h = 192
+    row = b"\x00" + bytes([0x7C, 0x6C, 0xF6, 0xFF]) * w
+    raw = zlib.compress(row * h, 9)
+
+    def chunk(tag, data):
+        c = struct.pack(">I", len(data)) + tag + data
+        return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", raw) + chunk(b"IEND", b""))
+    with open(path, "wb") as f:
+        f.write(png)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="apk", description="APK 查看 / 改包名 / 重签名 / 对齐")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -802,6 +1158,30 @@ def main(argv=None):
         p.add_argument("--ks-alias")
         p.add_argument("--no-v1", action="store_true", help="只签 v2，不签 v1")
         p.set_defaults(func=fn)
+
+    p = sub.add_parser("make", help="从 Java 源码编出 apk")
+    p.add_argument("src")
+    p.add_argument("-o", "--out")
+    p.add_argument("--package")
+    p.add_argument("--version-code", default="1")
+    p.add_argument("--version-name", default="1.0")
+    p.add_argument("--min-sdk", default="21")
+    p.add_argument("--target-sdk", default="33")
+    p.add_argument("--key")
+    p.add_argument("--cert")
+    p.add_argument("--ks")
+    p.add_argument("--ks-pass")
+    p.add_argument("--ks-alias")
+    p.add_argument("--no-v1", action="store_true")
+    p.add_argument("--no-download", action="store_true", help="缺工具就报错，不下载")
+    p.set_defaults(func=cmd_make)
+
+    p = sub.add_parser("new", help="生成一个能直接编译的工程骨架")
+    p.add_argument("dir")
+    p.add_argument("--package")
+    p.add_argument("--name")
+    p.add_argument("--icon")
+    p.set_defaults(func=cmd_new)
 
     args = ap.parse_args(argv)
     try:

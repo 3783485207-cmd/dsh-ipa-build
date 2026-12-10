@@ -1,6 +1,6 @@
 ---
 name: dsh-ipa-build
-version: 1.5.0
+version: 1.6.0
 description: 把 iOS 程序做成 .ipa，安卓包也能改包名、对齐、重签。iOS 源码能直接交叉编译成 arm64 包，现成的 .app 能打包，已有 ipa 能重签、改 bundle id 做多开，dylib 也跟着签。安卓侧吃 apk 文件，不用 JDK 也不用 Android SDK。SDK、ldid、zsign 在包里，环境由 AI 自己铺。
 ---
 
@@ -64,6 +64,20 @@ scripts/ipa pack Some.app -o dist/Some.ipa --bundle-id com.you.other --name 分�
 
 换 `--bundle-id` 就是另一个应用，同机共存；`--name` 改显示名，可执行文件名跟着改。
 
+**apk make** 从 Java 源码编出 apk（没现成包、要现写的时候用这个）：
+
+```
+scripts/ipa apk new  myapp --package com.you.hello --name "示例"
+# 改 myapp/src/com/you/hello/MainActivity.java
+scripts/ipa apk make myapp -o dist/hello.apk --package com.you.hello --version-code 1 --min-sdk 21
+```
+
+- 目录结构：`AndroidManifest.xml`、`src/**/*.java`、可选 `res/`（aapt2 编译资源）、可选 `assets/`
+- 走的是 aapt2 link → javac → d8 → 打进 zip → 对齐 → 签名，签完用 `apk info` 复核
+- 只能用 Android 框架自带 API（`android.*`）：没有 AndroidX、没有 support 库，别写 `androidx.` 的 import
+- 第一次跑会下载 JDK 17（约 185MB）、build-tools 34（约 61MB）、platform 33 的 android.jar（约 27MB）到 `~/.ipa-toolchain/android`，之后不再下载；断网机器用 `--no-download` 让它直接报缺什么
+- 没有 `javac` 的机器只能跑 info / rename / align / sign，编译这条必须补上那三样
+
 **apk** 安卓包（改包名 / 对齐 / 重签）：
 
 ```
@@ -79,7 +93,8 @@ scripts/ipa apk sign app.apk -o out.apk --ks my.p12 --ks-alias k --ks-pass 密�
 - 不带 `--keystore` 就用包里内置的调试身份（`vendor/android/debug.key.pem`），签出来能装能跑，但不能上架、也不能覆盖别人的正式签名
 - `--ks` 吃 PKCS#12（keytool 导出的 .p12 都行）；`--ks-pass` 也可以用 `IPA_KEYSTORE_PASSWORD` 环境变量。JKS 老格式先 `keytool -importkeystore` 转成 p12
 - 只有 PEM 的话直接 `--key key.pem --cert cert.pem`
-- 全程纯 Python 标准库：不需要 JDK、不需要 Android SDK、不需要 apksigner
+- `info` / `rename` / `align` / `sign` 全程纯 Python 标准库：不需要 JDK、不需要 Android SDK、不需要 apksigner
+- 只有 `make`（从源码编译）要 JDK + build-tools + android.jar
 
 **resign** 重签：
 

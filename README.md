@@ -45,6 +45,17 @@ Windows 上把 `scripts/ipa` 换成 `scripts\ipa.ps1`，参数一模一样。
 
 `build` 吃的是 `.m` / `.c` 这类能直接交给 clang 的源码。碰到 Swift 或者 SwiftUI，插件不会甩回来让你自己编，它会先把能转的部分转成 Objective-C 再走 `build`。几百行的工程转完基本看不出接缝；几千行、又带动画和自定义绘制的，一定会丢细节，转完在回复里会告诉你哪几处没对上。
 
+## 安卓：改包、或者从源码编一个
+
+```bash
+scripts/ipa apk info app.apk
+scripts/ipa apk build app.apk -o out.apk --package com.you.other   # 改包名 + 对齐 + 重签
+scripts/ipa apk new  myapp --package com.you.hello --name "示例"    # 生成工程骨架
+scripts/ipa apk make myapp -o dist/hello.apk                       # 编译 + 签名
+```
+
+改包名、对齐、重签是纯 Python 实现的，不装 JDK 也能用。从源码编译要 JDK + build-tools + android.jar，第一次跑自动下载并缓存（合计约 270MB），之后离线可用。
+
 ## 用证书签
 
 `build`、`pack`、`resign` 都认 `--p12 --prov --password`：
